@@ -4,6 +4,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Tests/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="Assembly-CSharp">
       <HintPath>..\..\Probably Stolen_Data\Managed\Assembly-CSharp.dll</HintPath>
       <Private>false</Private>

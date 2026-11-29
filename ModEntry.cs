@@ -7,23 +7,39 @@ namespace NightCrateMod
     public class ModEntry : IMod
     {
         private const string ModId = "night_crate_mod";
-        private const string AuctionLocationId = "night_crate_mod.auction";
+        internal const string AuctionLocationId = "night_crate_mod.auction";
         private const string WeaponShipmentId = "night_crate_mod.weapon_shipment";
         private const string MedicalShipmentId = "night_crate_mod.medical_shipment";
         private const string ToolShipmentId = "night_crate_mod.tool_shipment";
-        private const string WeaponMarketModifier = "crate_weapon_market_percent";
-        private const string MedicalMarketModifier = "crate_medical_market_percent";
-        private const string ToolMarketModifier = "crate_tool_market_percent";
-        private const string ResultWindowId = "night_crate_mod.auction_result";
-        private const string AuctionArtworkKey = "night_crate_mod:night_crate_auction";
+        internal const string WeaponMarketModifier = "crate_weapon_market_percent";
+        internal const string MedicalMarketModifier = "crate_medical_market_percent";
+        internal const string ToolMarketModifier = "crate_tool_market_percent";
+        private const string AuctionWindowId = "night_crate_mod.auction_window";
+        private const string AuctionCardArtworkKey = "night_crate_mod:night_crate_card";
+        private const string AuctionSceneArtworkKey = "night_crate_mod:night_crate_auction";
         private const int NpcBidderCount = 3;
-        private const int MaxMarketValue = int.MaxValue / 2;
+
+        private static readonly AuctionRivalStyle[] RivalStyles =
+        {
+            AuctionRivalStyle.Cautious,
+            AuctionRivalStyle.Collector,
+            AuctionRivalStyle.HighRoller
+        };
 
         private ModLog log;
+        private AuctionLotType[] lineup;
+        private AuctionLotType currentLotType;
         private GameItem lotItem;
+        private int roundIndex;
         private int marketValue;
         private int highestNpcBid;
+        private AuctionRivalStyle leadingRival;
+        private float eventMarketChange;
+        private float rivalPressure;
+        private int reputation;
         private bool auctionResolved;
+        private string lastOutcomeMessage;
+        private bool lastOutcomeWon;
 
         public void Init(ModManifest manifest)
         {
@@ -38,8 +54,8 @@ namespace NightCrateMod
                 AuctionLocationId,
                 title: () => "Night Crate Auction",
                 onLeave: DestroyUnclaimedLot,
-                imageKey: AuctionArtworkKey,
-                backgroundKey: AuctionArtworkKey,
+                imageKey: AuctionCardArtworkKey,
+                backgroundKey: AuctionSceneArtworkKey,
                 isDiscovered: () => true,
                 buildPanel: BuildAuctionPanel);
             if (auctionLocation == null)
@@ -67,10 +83,33 @@ namespace NightCrateMod
                 "A tool shipment has arrived. Tool crates are 8% cheaper.",
                 ToolMarketModifier,
                 -8f);
+
+            AddAuctionEvent(
+                AuctionContent.QuietNightEventId,
+                "Quiet Auction Floor",
+                "Fewer buyers showed up tonight. Rival bids are 12% lower.",
+                AuctionContent.RivalPressureModifier,
+                -12f,
+                AfterhourEffectPolarity.Good);
+            AddAuctionEvent(
+                AuctionContent.CorporateBuyersEventId,
+                "Corporate Buyers",
+                "Corporate procurement teams have arrived. Rival bids are 15% higher.",
+                AuctionContent.RivalPressureModifier,
+                15f,
+                AfterhourEffectPolarity.Bad);
+            AddAuctionEvent(
+                AuctionContent.HotMarketEventId,
+                "Short Supply",
+                "Crates are scarce across the station. Estimated prices are 10% higher.",
+                AuctionContent.GlobalMarketModifier,
+                10f,
+                AfterhourEffectPolarity.Bad);
         }
 
         public void OnDisable()
         {
+            CloseAuctionWindow();
             DestroyUnclaimedLot();
             ModHelper.RemoveAfterhourEvents(ModId);
             ModHelper.RemoveAfterhourLocations(ModId);
@@ -93,7 +132,7 @@ namespace NightCrateMod
                 effects: new[]
                 {
                     ModHelper.AfterhourEffect(
-                        () => $"Matching crate bids {Mathf.Abs(marketChange):0}% lower",
+                        () => $"Matching crate estimates {Mathf.Abs(marketChange):0}% lower",
                         marketModifier,
                         marketChange,
                         AfterhourEffectPolarity.Good)
@@ -101,117 +140,165 @@ namespace NightCrateMod
                 dailyChancePercent: 10f);
         }
 
+        private void AddAuctionEvent(
+            string eventId,
+            string title,
+            string description,
+            string modifier,
+            float amount,
+            AfterhourEffectPolarity polarity)
+        {
+            ModHelper.AddAfterhourEvent(
+                ModId,
+                eventId,
+                AuctionLocationId,
+                title: () => title,
+                durationDays: 1,
+                description: () => description,
+                effects: new[]
+                {
+                    ModHelper.AfterhourEffect(
+                        () => description,
+                        modifier,
+                        amount,
+                        polarity)
+                },
+                dailyChancePercent: 8f);
+        }
+
         private void BuildAuctionPanel(CustomUIBuilder builder)
         {
+            CloseAuctionWindow();
+            DestroyUnclaimedLot();
+            reputation = AuctionProgression.GetReputation();
+            lineup = AuctionContent.CreateNightLineup(reputation);
+            roundIndex = 0;
+            lastOutcomeMessage = null;
+            lastOutcomeWon = false;
+            PrepareRound();
+            builder.AddImage(AuctionCardArtworkKey, 296, 168);
             builder.AddHeader("Night Crate Auction");
-            builder.AddLabel("Bid on sealed crates under the afterhours lights.");
-            builder.AddSeparator();
-            builder.AddButton("Return to Store", () => ModHelper.ReturnFromAfterhour(false));
+            builder.AddLabel($"Tonight's program: {lineup.Length} rotating lots, including one VIP round when unlocked.");
+            builder.AddLabel($"Standing: {AuctionContent.GetReputationTitle(reputation)} ({reputation} reputation)");
+            builder.AddLabel(AuctionContent.GetProgressionHint(reputation));
+            builder.AddLabel("Bid once per lot, pass when you like, and pay only when you win.");
+            builder.AddButton("Enter / Resume Auction", OpenCurrentRound);
+            builder.AddButton("Return to Store", ReturnToStore);
+        }
+
+        private void PrepareRound()
+        {
             DestroyUnclaimedLot();
             auctionResolved = false;
+            currentLotType = lineup[roundIndex];
 
-            string lootTable = ChooseLootTable();
-            string itemId = ModHelper.RollLootTable(lootTable);
-            if (string.IsNullOrEmpty(itemId))
-            {
-                log.Log($"The auction could not roll an item from {lootTable}.");
-                builder.AddWarning("No crates are available for auction tonight.");
-                return;
-            }
-
-            lotItem = ModHelper.SpawnItem(itemId);
+            int candidateRollCount = AuctionContent.GetCandidateRollCount(reputation, roundIndex);
+            lotItem = RollLot(currentLotType, candidateRollCount);
             if (lotItem == null)
             {
-                log.Log($"The auction could not spawn the rolled item {itemId}.");
-                builder.AddWarning("The crate could not be prepared for auction.");
+                log.Log($"The auction could not prepare a lot from {currentLotType.LootTable}.");
                 return;
             }
 
-            float eventMarketChange = ModHelper.GetAfterhourModifier(
-                AuctionLocationId,
-                GetMarketModifierForTable(lootTable));
-            float vanillaMarketChange = ModHelper.GetAfterhourModifier(
-                AfterhourLocation.DR_JACKSON,
-                "inventor_sell_price");
-            float marketMultiplier = 1f + Mathf.Clamp(eventMarketChange + vanillaMarketChange, -50f, 50f) / 100f;
-            marketValue = ToPositiveBidAmount(lotItem.unitValue * (double)marketMultiplier);
-            highestNpcBid = GetHighestNpcBid();
+            eventMarketChange = ModHelper.GetAfterhourModifier(AuctionLocationId, currentLotType.MarketModifier)
+                + ModHelper.GetAfterhourModifier(AuctionLocationId, AuctionContent.GlobalMarketModifier)
+                + ModHelper.GetAfterhourModifier(AfterhourLocation.DR_JACKSON, "inventor_sell_price");
+            float marketMultiplier = 1f + Mathf.Clamp(eventMarketChange, -60f, 100f) / 100f;
+            marketValue = AuctionRules.ToPositiveMarketValue(lotItem.unitValue * (double)marketMultiplier);
+            rivalPressure = ModHelper.GetAfterhourModifier(AuctionLocationId, AuctionContent.RivalPressureModifier);
+            highestNpcBid = 0;
 
-            int openingBid = Mathf.Max(1, Mathf.RoundToInt(marketValue * 0.6f));
-            int marketBid = Mathf.Max(openingBid + 1, marketValue);
-            int highBid = Mathf.Max(marketBid + 1, Mathf.CeilToInt(marketValue * 1.5f));
+            foreach (AuctionRivalStyle style in RivalStyles)
+            {
+                int rivalBid = AuctionRules.CalculateRivalBid(
+                    marketValue,
+                    style,
+                    UnityEngine.Random.Range(0f, 1f),
+                    rivalPressure);
+                if (rivalBid > highestNpcBid)
+                {
+                    highestNpcBid = rivalBid;
+                    leadingRival = style;
+                }
+            }
+        }
 
-            builder.AddLabel($"Lot: {lotItem.name}");
+        private GameItem RollLot(AuctionLotType lotType, int candidateRollCount)
+        {
+            GameItem bestItem = null;
+            for (int i = 0; i < candidateRollCount; i++)
+            {
+                string itemId = ModHelper.RollLootTable(lotType.LootTable);
+                if (string.IsNullOrEmpty(itemId))
+                {
+                    continue;
+                }
+
+                GameItem candidate = ModHelper.SpawnItem(itemId);
+                if (candidate == null)
+                {
+                    log.Log($"The auction could not spawn the rolled item {itemId}.");
+                    continue;
+                }
+
+                if (bestItem == null || candidate.unitValue > bestItem.unitValue)
+                {
+                    if (bestItem != null)
+                    {
+                        bestItem.Destroy();
+                    }
+                    bestItem = candidate;
+                }
+                else
+                {
+                    candidate.Destroy();
+                }
+            }
+
+            return bestItem;
+        }
+
+        private void BuildRoundPanel(CustomUIBuilder builder)
+        {
+            builder.AddHeader($"Auction Night - Round {roundIndex + 1}/{lineup.Length}");
+            builder.AddLabel($"Standing: {AuctionContent.GetReputationTitle(reputation)} ({reputation} reputation)");
+            builder.AddLabel(AuctionContent.GetProgressionHint(reputation));
+            builder.AddSeparator();
+
+            if (lotItem == null)
+            {
+                builder.AddWarning($"No {currentLotType.Name.ToLowerInvariant()} is available this round.");
+                builder.AddButton("Skip unavailable lot", SkipRound);
+                builder.AddButton("Return to Store", ReturnToStore);
+                return;
+            }
+
+            builder.AddImage(currentLotType.ArtworkKey, 88, 88);
+            builder.AddLabel($"{currentLotType.Name}: {lotItem.name}");
             builder.AddLabel($"Estimated market value: {marketValue} credits");
-            builder.AddLabel($"{NpcBidderCount} rival bidders. Choose a sealed bid:");
-            builder.AddButton($"Bid {openingBid} credits", () => PlaceBid(openingBid));
-            builder.AddButton($"Bid {marketBid} credits", () => PlaceBid(marketBid));
-            builder.AddButton($"Bid {highBid} credits", () => PlaceBid(highBid));
-        }
-
-        private int GetHighestNpcBid()
-        {
-            int highestBid = 0;
-            for (int i = 0; i < NpcBidderCount; i++)
+            if (Math.Abs(eventMarketChange) > 0.01f)
             {
-                int npcBid = Mathf.RoundToInt(marketValue * UnityEngine.Random.Range(0.65f, 1.25f));
-                highestBid = Mathf.Max(highestBid, npcBid);
+                builder.AddLabel($"Active market modifiers: {eventMarketChange:+0;-0;0}%");
+            }
+            if (Math.Abs(rivalPressure) > 0.01f)
+            {
+                builder.AddLabel($"Rival pressure: {rivalPressure:+0;-0;0}%");
             }
 
-            return Mathf.Max(1, highestBid);
-        }
-
-        private static int ToPositiveBidAmount(double value)
-        {
-            if (double.IsNaN(value) || value < 1d)
+            builder.AddLabel($"{NpcBidderCount} rivals are bidding. Their top bid is hidden.");
+            foreach (AuctionRivalStyle style in RivalStyles)
             {
-                return 1;
-            }
-            if (double.IsInfinity(value) || value >= MaxMarketValue)
-            {
-                return MaxMarketValue;
+                builder.AddLabel(AuctionContent.GetRivalRead(style, reputation >= 7));
             }
 
-            return Math.Max(1, (int)Math.Round(value));
-        }
-
-        private string ChooseLootTable()
-        {
-            var activeShipmentTables = new List<string>();
-            if (ModHelper.IsAfterhourEventActive(WeaponShipmentId))
-            {
-                activeShipmentTables.Add("makeshiftWeaponTable");
-            }
-            if (ModHelper.IsAfterhourEventActive(MedicalShipmentId))
-            {
-                activeShipmentTables.Add("medicalTable");
-            }
-            if (ModHelper.IsAfterhourEventActive(ToolShipmentId))
-            {
-                activeShipmentTables.Add("toolTable");
-            }
-
-            if (activeShipmentTables.Count > 0)
-            {
-                return activeShipmentTables[UnityEngine.Random.Range(0, activeShipmentTables.Count)];
-            }
-
-            string[] marketTables = { "makeshiftWeaponTable", "medicalTable", "toolTable" };
-            return marketTables[UnityEngine.Random.Range(0, marketTables.Length)];
-        }
-
-        private string GetMarketModifierForTable(string lootTable)
-        {
-            if (lootTable == "makeshiftWeaponTable")
-            {
-                return WeaponMarketModifier;
-            }
-            if (lootTable == "medicalTable")
-            {
-                return MedicalMarketModifier;
-            }
-
-            return ToolMarketModifier;
+            int[] bidOptions = AuctionRules.GetBidOptions(marketValue);
+            builder.AddSeparator();
+            builder.AddLabel("Submit one sealed bid. You only pay if it wins:");
+            builder.AddButton($"Careful bid - {bidOptions[0]} credits", () => PlaceBid(bidOptions[0]));
+            builder.AddButton($"Market bid - {bidOptions[1]} credits", () => PlaceBid(bidOptions[1]));
+            builder.AddButton($"High bid - {bidOptions[2]} credits", () => PlaceBid(bidOptions[2]));
+            builder.AddButton("Pass on this lot", SkipRound);
+            builder.AddButton("Return to Store", ReturnToStore);
         }
 
         private void PlaceBid(int bid)
@@ -223,47 +310,131 @@ namespace NightCrateMod
 
             if (PlayerStore.Instance == null)
             {
-                ShowResult("The player's cash balance is unavailable. No credits were taken.");
+                ShowNotice("Your cash balance is unavailable. No bid was placed.");
                 return;
             }
 
-            int availableCredits = PlayerStore.Instance.playerCash;
-            if (bid > availableCredits)
+            AuctionBidResolution resolution = AuctionRules.ResolveBid(
+                bid,
+                highestNpcBid,
+                PlayerStore.Instance.playerCash,
+                inventoryCanAccept: true);
+            if (resolution == AuctionBidResolution.InsufficientFunds)
             {
-                ShowResult($"You need {bid} credits for that bid.");
+                ShowNotice($"You need {bid} credits for this bid. Your cash was not changed.");
+                return;
+            }
+            if (resolution == AuctionBidResolution.InvalidBid)
+            {
+                ShowNotice("That bid is invalid. No credits were taken.");
+                return;
+            }
+
+            if (resolution == AuctionBidResolution.RivalWon)
+            {
+                auctionResolved = true;
+                string rivalName = AuctionContent.GetRivalName(leadingRival);
+                DestroyUnclaimedLot();
+                ShowRoundOutcome(
+                    $"You bid {bid} credits, but {rivalName} won with {highestNpcBid}. You keep your credits.",
+                    won: false);
                 return;
             }
 
             GameItem ownedLotItem = ModHelper.SetItemOwnerShip(lotItem, true);
+            if (ownedLotItem == null)
+            {
+                ShowNotice("The lot could not be transferred. No credits were taken.");
+                return;
+            }
             if (EmporiumEntry.Instance == null || EmporiumEntry.Instance.afterhourInventory == null)
             {
-                ShowResult("The afterhours bag is unavailable. No credits were taken.");
+                ShowNotice("Your afterhours bag is unavailable. No credits were taken.");
                 return;
             }
             if (!GraphUtils.CanAccept(EmporiumEntry.Instance.afterhourInventory, ownedLotItem))
             {
-                ShowResult("Your afterhours bag cannot accept this lot. Make room or remove incompatible items before bidding.");
+                ShowNotice("Your afterhours bag cannot accept this lot. Make room and try again; no credits were taken.");
                 return;
             }
 
             auctionResolved = true;
-            if (bid <= highestNpcBid)
-            {
-                DestroyUnclaimedLot();
-                log.Log($"The rival bidders won the crate with a bid of {highestNpcBid} credits.");
-                ShowResult($"A rival bidder won. Their top bid was {highestNpcBid} credits; you keep your credits.");
-                return;
-            }
-
             ModHelper.AddCredit(-bid, false);
             ModHelper.MoveItemToAfterhours(ownedLotItem);
             string itemName = lotItem.name;
             lotItem = null;
+
+            int oldReputation = AuctionProgression.GetReputation();
+            bool canEarnReputation = AuctionProgression.CanAwardToday();
+            reputation = AuctionProgression.AwardDailyWin(bid, marketValue);
+            string reputationMessage;
+            if (reputation > oldReputation)
+            {
+                reputationMessage = $" Reputation +{reputation - oldReputation}.";
+            }
+            else if (StoreStation.Instance == null)
+            {
+                reputationMessage = " Reputation could not be recorded this round.";
+            }
+            else if (!canEarnReputation)
+            {
+                reputationMessage = " You already earned today's reputation.";
+            }
+            else if (AuctionProgression.IsAtMaximum())
+            {
+                reputationMessage = " Your auction reputation is maxed.";
+            }
+            else
+            {
+                reputationMessage = " Reputation could not be recorded this round.";
+            }
             log.Log($"You won {itemName} for {bid} credits.");
-            ShowResult($"You won {itemName} for {bid} credits. It was added to your afterhours bag.");
+            ShowRoundOutcome($"You won {itemName} for {bid} credits. It was added to your afterhours bag.{reputationMessage}", won: true);
         }
 
-        private void ShowResult(string message)
+        private void SkipRound()
+        {
+            if (auctionResolved)
+            {
+                return;
+            }
+
+            auctionResolved = true;
+            DestroyUnclaimedLot();
+            ShowRoundOutcome("You passed on this lot. No credits were spent.", won: false);
+        }
+
+        private void ShowRoundOutcome(string message, bool won)
+        {
+            lastOutcomeMessage = message;
+            lastOutcomeWon = won;
+            if (CustomUIManager.Instance == null)
+            {
+                log.Log(message + " Returning to the store because the auction window is unavailable.");
+                ModHelper.ReturnFromAfterhour(false);
+                return;
+            }
+
+            var builder = CustomUIManager.Window(AuctionWindowId, "Auction Result", CustomUIManager.LAYER_PAPER)
+                .SetSize(420, 230)
+                .Center()
+                .SetCloseOnEscape(true);
+            builder.AddHeader(won ? "Winning Bid" : "Round Closed");
+            builder.AddLabel(message);
+            builder.AddSeparator();
+            if (roundIndex + 1 < lineup.Length)
+            {
+                builder.AddButton("Continue to Next Lot", OpenNextRound);
+                builder.AddButton("Return to Store", ReturnToStore);
+            }
+            else
+            {
+                builder.AddButton("Finish Auction", ReturnToStore);
+            }
+            builder.Show();
+        }
+
+        private void ShowNotice(string message)
         {
             if (CustomUIManager.Instance == null)
             {
@@ -271,14 +442,78 @@ namespace NightCrateMod
                 return;
             }
 
-            CustomUIManager.Window(ResultWindowId, "Night Crate Auction", CustomUIManager.LAYER_PAPER)
-                .SetSize(360, 170)
+            var builder = CustomUIManager.Window(AuctionWindowId, "Auction Notice", CustomUIManager.LAYER_PAPER)
+                .SetSize(420, 210)
                 .Center()
-                .SetCloseOnEscape(true)
-                .AddLabel(message)
-                .AddButton("Close", () => CustomUIManager.Instance.CloseWindow(ResultWindowId))
-                .AddButton("Return to Store", () => ModHelper.ReturnFromAfterhour(false))
-                .Show();
+                .SetCloseOnEscape(true);
+            builder.AddHeader("Bid not completed");
+            builder.AddLabel(message);
+            builder.AddButton("Back to Auction", CloseAuctionWindow);
+            builder.AddButton("Return to Store", ReturnToStore);
+            builder.Show();
+        }
+
+        private void OpenNextRound()
+        {
+            if (!auctionResolved || lineup == null || roundIndex + 1 >= lineup.Length)
+            {
+                return;
+            }
+
+            CloseAuctionWindow();
+            roundIndex++;
+            lastOutcomeMessage = null;
+            PrepareRound();
+
+            if (CustomUIManager.Instance == null)
+            {
+                log.Log("The next auction round could not open. Returning to the store.");
+                ModHelper.ReturnFromAfterhour(false);
+                return;
+            }
+
+            OpenRoundWindow();
+        }
+
+        private void OpenCurrentRound()
+        {
+            if (auctionResolved && !string.IsNullOrEmpty(lastOutcomeMessage))
+            {
+                ShowRoundOutcome(lastOutcomeMessage, lastOutcomeWon);
+                return;
+            }
+
+            OpenRoundWindow();
+        }
+
+        private void OpenRoundWindow()
+        {
+            if (CustomUIManager.Instance == null)
+            {
+                log.Log("The auction window is unavailable. Use Return to Store to leave safely.");
+                return;
+            }
+
+            var builder = CustomUIManager.Window(AuctionWindowId, "Night Crate Auction", CustomUIManager.LAYER_PAPER)
+                .SetSize(500, 600)
+                .Center()
+                .SetCloseOnEscape(true);
+            BuildRoundPanel(builder);
+            builder.Show();
+        }
+
+        private void ReturnToStore()
+        {
+            CloseAuctionWindow();
+            ModHelper.ReturnFromAfterhour(false);
+        }
+
+        private void CloseAuctionWindow()
+        {
+            if (CustomUIManager.Instance != null)
+            {
+                CustomUIManager.Instance.CloseWindow(AuctionWindowId);
+            }
         }
 
         private void DestroyUnclaimedLot()

@@ -2,9 +2,9 @@
 <Manifest>
   <ID>night_crate_mod</ID>
   <Name>Night Crate Mod</Name>
-  <Author>YourName</Author>
-  <ModVersion>1.0.0</ModVersion>
-  <Description>Adds a nighttime crate auction shaped by shipments, market prices, and rival bidders.</Description>
+  <Author>LelouchViOmak</Author>
+  <ModVersion>2.0.0</ModVersion>
+  <Description>A multi-round afterhours auction with rival bidders, rotating lots, events, and run-local reputation.</Description>
   <GameVersions>
     <Version>0.46D</Version>
   </GameVersions>
