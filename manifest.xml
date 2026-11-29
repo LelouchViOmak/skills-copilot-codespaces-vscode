@@ -6,7 +6,7 @@
   <ModVersion>1.0.0</ModVersion>
   <Description>Adds a nighttime crate auction shaped by shipments, market prices, and rival bidders.</Description>
   <GameVersions>
-    <Version>1.0.0.13</Version>
+    <Version>0.46D</Version>
   </GameVersions>
   <Prerequisites />
   <Assemblies>
