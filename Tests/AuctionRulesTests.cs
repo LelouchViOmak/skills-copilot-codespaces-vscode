@@ -1,7 +1,7 @@
 using System;
 using NightCrateMod;
 
-internal static class Program
+internal static class AuctionRulesTests
 {
     private static void Main()
     {

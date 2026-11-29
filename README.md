@@ -2,6 +2,8 @@
 
 A multi-round afterhours auction for Probably Stolen - Cyberpunk Shopkeeper Sim, built for game version 0.46D.
 
+[Download the source package](NightCrateMod-source.zip).
+
 ## What is new
 
 - Play three rotating sealed-bid rounds each visit; recognized bidders unlock a fourth VIP round.
@@ -14,9 +16,13 @@ A multi-round afterhours auction for Probably Stolen - Cyberpunk Shopkeeper Sim,
 
 ## Build and install
 
-1. Set the game assembly paths in `NightCrateMod.csproj` to your game's `Probably Stolen_Data/Managed` folder.
+1. Set the game assembly paths in [`NightCrateMod.csproj`](NightCrateMod.csproj) to your game's `Probably Stolen_Data/Managed` folder.
 2. Build with `dotnet build -c Release`.
 3. In the game's `Mods` folder, create a `NightCrateMod` folder. Copy `manifest.xml`, `bin/Release/netstandard2.1/NightCrateMod.dll`, and the entire `Textures` folder into it, keeping the `Textures/Paper` subfolder.
 4. Start the game and enable Night Crate Mod in the mod menu.
 
-The manifest targets game version `0.46D`. To run the isolated auction-rule checks without game assemblies, use `dotnet run --project Tests/NightCrateRules.Tests.csproj`.
+The manifest targets game version `0.46D`. The test project exercises the bid, rival, and reputation rules without requiring game assemblies:
+
+```sh
+dotnet run --project Tests/NightCrateMod.Tests.csproj
+```

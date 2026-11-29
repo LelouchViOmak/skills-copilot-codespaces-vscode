@@ -6,6 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../AuctionRules.cs" Link="AuctionRules.cs" />
-    <Compile Include="Program.cs" />
+    <Compile Include="AuctionRulesTests.cs" />
   </ItemGroup>
 </Project>
