@@ -148,7 +148,7 @@ namespace NightCrateMod
             int highestBid = 0;
             for (int i = 0; i < NpcBidderCount; i++)
             {
-                int npcBid = Mathf.RoundToInt(marketValue * Random.Range(0.65f, 1.25f));
+                int npcBid = Mathf.RoundToInt(marketValue * UnityEngine.Random.Range(0.65f, 1.25f));
                 highestBid = Mathf.Max(highestBid, npcBid);
             }
 
@@ -187,11 +187,11 @@ namespace NightCrateMod
 
             if (activeShipmentTables.Count > 0)
             {
-                return activeShipmentTables[Random.Range(0, activeShipmentTables.Count)];
+                return activeShipmentTables[UnityEngine.Random.Range(0, activeShipmentTables.Count)];
             }
 
             string[] marketTables = { "makeshiftWeaponTable", "medicalTable", "toolTable" };
-            return marketTables[Random.Range(0, marketTables.Length)];
+            return marketTables[UnityEngine.Random.Range(0, marketTables.Length)];
         }
 
         private string GetMarketModifierForTable(string lootTable)
