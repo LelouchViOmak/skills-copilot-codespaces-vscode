@@ -15,6 +15,7 @@ namespace NightCrateMod
         private const string MedicalMarketModifier = "crate_medical_market_percent";
         private const string ToolMarketModifier = "crate_tool_market_percent";
         private const string ResultWindowId = "night_crate_mod.auction_result";
+        private const string AuctionArtworkKey = "night_crate_mod:night_crate_auction";
         private const int NpcBidderCount = 3;
         private const int MaxMarketValue = int.MaxValue / 2;
 
@@ -37,6 +38,8 @@ namespace NightCrateMod
                 AuctionLocationId,
                 title: () => "Night Crate Auction",
                 onLeave: DestroyUnclaimedLot,
+                imageKey: AuctionArtworkKey,
+                backgroundKey: AuctionArtworkKey,
                 isDiscovered: () => true,
                 buildPanel: BuildAuctionPanel);
             if (auctionLocation == null)
@@ -100,6 +103,10 @@ namespace NightCrateMod
 
         private void BuildAuctionPanel(CustomUIBuilder builder)
         {
+            builder.AddHeader("Night Crate Auction");
+            builder.AddLabel("Bid on sealed crates under the afterhours lights.");
+            builder.AddSeparator();
+            builder.AddButton("Return to Store", () => ModHelper.ReturnFromAfterhour(false));
             DestroyUnclaimedLot();
             auctionResolved = false;
 
@@ -134,7 +141,6 @@ namespace NightCrateMod
             int marketBid = Mathf.Max(openingBid + 1, marketValue);
             int highBid = Mathf.Max(marketBid + 1, Mathf.CeilToInt(marketValue * 1.5f));
 
-            builder.AddHeader("Night Crate Auction");
             builder.AddLabel($"Lot: {lotItem.name}");
             builder.AddLabel($"Estimated market value: {marketValue} credits");
             builder.AddLabel($"{NpcBidderCount} rival bidders. Choose a sealed bid:");
@@ -266,10 +272,12 @@ namespace NightCrateMod
             }
 
             CustomUIManager.Window(ResultWindowId, "Night Crate Auction", CustomUIManager.LAYER_PAPER)
-                .SetSize(320, 130)
+                .SetSize(360, 170)
                 .Center()
+                .SetCloseOnEscape(true)
                 .AddLabel(message)
                 .AddButton("Close", () => CustomUIManager.Instance.CloseWindow(ResultWindowId))
+                .AddButton("Return to Store", () => ModHelper.ReturnFromAfterhour(false))
                 .Show();
         }
 
