@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <ID>night_crate_mod</ID>
+  <Name>Night Crate Mod</Name>
+  <Author>YourName</Author>
+  <ModVersion>1.0.0</ModVersion>
+  <Description>Adds a nighttime crate auction shaped by shipments, market prices, and rival bidders.</Description>
+  <GameVersions>
+    <Version>1.0.0.13</Version>
+  </GameVersions>
+  <Prerequisites />
+  <Assemblies>
+    <Assembly>NightCrateMod.dll</Assembly>
+  </Assemblies>
+  <Capabilities />
+</Manifest>
